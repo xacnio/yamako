@@ -1,0 +1,68 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Aurora OSS
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+syntax = "proto3";
+
+package GooglePlay.V2;
+
+option java_package = "com.aurora.gplayapi.proto.v2";
+option java_multiple_files = true;
+
+import "v2/Metadata.proto";
+
+message Label {
+  optional string title = 1;
+  optional Artwork image = 2;
+  optional string subtitle = 3;
+  optional string subtitle_html = 4;
+  optional string description = 8;
+}
+
+message Category {
+  string primary = 1;
+  string secondary = 2;
+}
+
+message Annotation {
+  Label content_rating = 29;
+  Category category = 53;
+}
+
+message TagMetadata {
+  message SearchMetadata {
+    string url = 1;
+    string query = 2;
+    int32 unknown3 = 3;
+    int32 unknown4 = 4;
+  }
+
+  message CategoryMetadata{
+    string url = 1;
+  }
+
+  CategoryMetadata category_metadata = 3;
+  SearchMetadata search_metadata = 4;
+}
+
+message Tag {
+  string  name = 1;
+  TagMetadata metadata = 2;
+  string  category_id = 3;
+  string  genome_id = 4;
+}
+
+message TagWrapper {
+  repeated TagList type1 = 1;
+  repeated TagList type2 = 2;
+  repeated TagList type3 = 3;
+  repeated TagList type4 = 4;
+  repeated TagList type5 = 5;
+  repeated TagList type6 = 6;
+  repeated TagList type7 = 7;
+}
+
+message TagList  {
+  repeated Tag tags = 1;
+}

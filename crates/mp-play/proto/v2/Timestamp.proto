@@ -1,0 +1,40 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Aurora OSS
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+syntax = "proto3";
+
+package GooglePlay.V2;
+
+option java_package = "com.aurora.gplayapi.proto.v2";
+option java_multiple_files = true;
+
+message Timestamp {
+  uint64 seconds = 1;
+  uint32 nanos = 2;
+}
+
+message TimestampWrapper {
+  Timestamp timestamp = 1;
+}
+
+message TimestampEntry {
+  string entry = 1;
+  Timestamp timestamp = 2;
+}
+
+message TimestampEntryWrapper {
+  string android_id = 1;
+  TimestampEntry entry = 2;
+}
+
+message NestedTimestamp {
+  TimestampWrapper wrapper = 1;
+  Timestamp timestamp = 2;
+}
+
+message TimestampContainer {
+  TimestampEntryWrapper entry_wrapper = 3;
+  NestedTimestamp nested_timestamp = 6;
+}

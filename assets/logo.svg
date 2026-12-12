@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72" width="512" height="512">
+  <title>Yamako</title>
+  <desc>A Y made of three rounded bars on a violet gradient; the yellow one is the patch.</desc>
+  <defs><linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="30" y1="30" x2="78" y2="78"><stop offset="0" stop-color="#8B5CF6"/><stop offset="1" stop-color="#5B21B6"/></linearGradient></defs>
+  <g id="background"><path fill="url(#bg)" d="M0 0 H108 V108 H0 Z"/></g>
+  <g id="mark">
+    <path fill="#FFFFFF" d="M48.34 43.80 L39.10 38.47 A6.00 6.00 0 0 0 33.10 48.86 L42.34 54.20 A6.00 6.00 0 0 0 48.34 43.80 Z"/>
+    <path fill="#E4D7FF" d="M48.00 64.00 L48.00 74.67 A6.00 6.00 0 0 0 60.00 74.67 L60.00 64.00 A6.00 6.00 0 0 0 48.00 64.00 Z"/>
+    <path fill="#FFC53D" d="M65.66 54.20 L74.90 48.86 A6.00 6.00 0 0 0 68.90 38.47 L59.66 43.80 A6.00 6.00 0 0 0 65.66 54.20 Z"/>
+  </g>
+</svg>

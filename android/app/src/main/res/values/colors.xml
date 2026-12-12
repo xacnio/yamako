@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches theme::BG in Rust. -->
+    <color name="gpui_surface">#FF100E16</color>
+</resources>

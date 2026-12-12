@@ -1,0 +1,20 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Aurora OSS
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+syntax = "proto3";
+
+package GooglePlay.V2;
+
+option java_package = "com.aurora.gplayapi.proto.v2";
+option java_multiple_files = true;
+
+message StringWrapper {
+  string data = 1;
+}
+
+message UrlWrapper {
+  string url = 1;
+  string id = 2;
+}

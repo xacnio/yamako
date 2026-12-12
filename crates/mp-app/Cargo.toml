@@ -1,0 +1,34 @@
+[package]
+name = "mp-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# NativeActivity loads libyamako.so (android.app.lib_name = yamako).
+name = "yamako"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+mp-core.workspace = true
+mp-engine.workspace = true
+mp-github.workspace = true
+mp-play.workspace = true
+gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false }
+gpui-mobile = { path = "../../vendor/gpui-mobile", default-features = false, features = [
+    "deeplink",
+    "notifications",
+    "permission_handler",
+    "file_selector",
+] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+android-activity = { version = "0.6.1", features = ["native-activity"] }
+android_logger = "0.15"

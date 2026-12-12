@@ -1,0 +1,89 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Aurora OSS
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+syntax = "proto2";
+
+package GooglePlay.V2;
+
+option java_package = "com.aurora.gplayapi.proto.v2";
+option java_multiple_files = true;
+
+import "v2/Generic.proto";
+import "v2/Timestamp.proto";
+
+message RequestHeader {
+  optional StringWrapper encodedTimestamps = 1;
+  optional EncodedTripleWrapper triple = 10;
+  optional LocalityWrapper locality = 11;
+  optional IntWrapper unknown = 12;
+  optional string empty = 14;
+  optional RequestLanguagePackage languages = 15;
+  optional DeviceMeta deviceMeta = 20;
+  optional UserAgent userAgent = 21;
+  optional Uuid uuid = 27;
+}
+
+message RequestLanguagePackage {
+  repeated string language = 1;
+}
+
+message EncodedTripleWrapper {
+  optional EncodedTriple triple = 1;
+}
+
+message EncodedTriple {
+  optional string encoded1 = 1;
+  optional string encoded2 = 2;
+  optional string empty = 3;
+}
+
+message LocalityWrapper {
+  optional string encodedLocalityProto = 1;
+}
+
+message IntWrapper {
+  optional uint32 integer = 1;
+}
+
+message DeviceMeta {
+  optional AndroidVersionMeta android = 1;
+  optional UnknownByte12 unknown1 = 2;
+  optional uint32 unknown2 = 3;
+}
+
+message AndroidVersionMeta {
+  optional uint32 androidSdk = 1;
+  optional string buildNumber = 2;
+  optional string androidVersion = 3;
+  optional uint64 unknown = 4;
+}
+
+message UnknownByte12 {
+  optional bytes bytes = 12;
+}
+
+message UserAgent {
+  optional string deviceName = 1;
+  optional string deviceHardware = 2;
+  optional string deviceModelName = 3;
+  optional string finskyVersion = 4;
+  optional string deviceProductName = 5;
+  optional uint64 androidId = 6;
+  optional string buildFingerprint = 7;
+}
+
+message Uuid {
+  optional string uuid = 1;
+  optional uint32 unknown = 2;
+}
+
+message Locality {
+  optional uint32 unknown1 = 2;
+  optional uint32 unknown2 = 3;
+  optional string countryCode = 4;
+  optional TimestampEntry region = 8;
+  optional TimestampEntry country = 9;
+  optional uint32 unknown3 = 11;
+}

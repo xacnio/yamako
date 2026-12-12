@@ -1,0 +1,203 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Aurora OSS
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+syntax = "proto3";
+
+package GooglePlay.V2;
+
+option java_package = "com.aurora.gplayapi.proto.v2";
+option java_multiple_files = true;
+
+import "v2/Annotations.proto";
+import "v2/Metadata.proto";
+
+message BulkDetailsRequest {
+  message Unknown {
+    repeated uint32 unknown1 = 1;
+    repeated uint32 unknown2 = 2;
+  }
+
+  message BulkDetailsEntry {
+    string package_name = 1;
+    int64 version_code = 2;
+    int32 unknown3 = 3;
+
+    int32 type = 4;
+    int32 unknown5 = 8;
+    repeated string splits = 9;
+  }
+
+  repeated BulkDetailsEntry entries = 8;
+  Unknown unknown = 13;
+}
+
+message BulkDetailsResponse {
+  message BulkApp {
+    message Split {
+      string name = 1;
+    }
+
+    message BetaProgram {
+      bool is_full = 1;
+      bool subscribed = 2;
+      bool subscribed_and_installed = 3;
+      string email = 5;
+      Artwork artwork = 6;
+      string name = 7;
+      int32 unknown8 = 8;
+    }
+
+    message Dependency {
+      optional string packageName = 1;
+      optional int64 version_code = 2;
+      optional int32 unknown4 = 4;
+      optional int32 unknown5 = 5;
+      optional int32 unknown6 = 6;
+    }
+
+    message DependencyWrapper {
+      int32 unknown = 1;
+      int64 size = 2;
+      repeated Dependency dependencies = 3;
+      int32 targetSdk = 4;
+      int32  unknown5 = 5;
+      repeated string permissions = 6;
+      int32  unknown7 = 7;
+      int32  unknown10 = 10;
+      repeated string splits_legacy = 11;
+      repeated Dependency library_dependencies = 13;
+      repeated Split splits = 22;
+    }
+
+    message AggregateRating {
+      int32 type = 1;
+      float star_rating = 2;
+      uint64 rating_count = 3;
+      uint64 rating_one_star = 4;
+      uint64 rating_two_star = 5;
+      uint64 rating_three_star = 6;
+      uint64 rating_four_star = 7;
+      uint64 rating_five_star = 8;
+      uint64 thumbs_up_count = 9;
+      uint64 thumbs_down_count = 10;
+      uint64 comment_count = 11;
+      double mean_rating = 12;
+      string rating_text_abbr = 17;
+      string rating_text_short = 18;
+      string rating_text_long = 19;
+    }
+
+    message CertificateSet {
+      string sha1 = 1;
+      string sha256 = 2;
+    }
+
+    message Offer {
+      int64 current_price_micros = 1;
+      string currency_code = 2;
+      string formatted_current_price = 3;
+      bool checkout_required = 5;
+      int64 full_price_micros = 6;
+      string formatted_full_price = 7;
+      int32 offer_type = 8;
+      bool free_on_sale = 22;
+      string action_text = 26;
+      int64 sale_end_time_millis = 30;
+      string sale_text = 31;
+    }
+
+    message Availability {
+      int32 restriction = 5;
+      int32 offer_type = 6;
+      bool available_if_owned = 13;
+    }
+
+    message AppMetadata{
+      message FileMetadata {
+        message FilePatch {
+          optional int64 version_code = 1;
+          optional int64 size = 2;
+        }
+
+        optional int32 file_type = 1;
+        optional int64 versionCode = 2;
+        optional int64 size = 3;
+        optional string splitId = 4;
+        optional int64 compressed_size = 5;
+        repeated FilePatch file_patch = 6;
+      }
+
+      string developer_name = 1;
+      int64 version_code = 3;
+      string version_name = 4;
+      int64 download_size_bytes = 9;
+      repeated string permissions = 10;
+      string downloads_text_long = 13;
+      string package_name = 14;
+      string recent_changes = 15;
+      string formatted_last_update = 16;
+      repeated FileMetadata files = 17;
+      string category = 18;
+      repeated string certificate_hash = 19;
+      bool varies_with_device = 21;
+      CertificateSet certificate_set = 22;
+      bool has_instant_link = 24;
+      bool requires_gamepad = 26;
+      bool hosted_externally = 27;
+      bool hosted_externally_previously = 28;
+      string ads_text = 30;
+      int32 install_location = 31;
+      int32 target_sdk = 32;
+      DependencyWrapper dependencies = 34;
+      BetaProgram beta_program = 35;
+      int64 downloads_count = 53;
+      string downloads_text_abbr = 61;
+    }
+
+    message AppMetadataWrapper {
+      AppMetadata app_metadata = 1;
+    }
+
+    message AdditionalAppInfo {
+      message InAppPurchase {
+        message Stock {
+          string range = 2;
+        }
+
+        string label = 1;
+        Stock stock = 3;
+      }
+
+      InAppPurchase in_app_purchase = 2;
+    }
+
+    string package_name = 1;
+    string id = 2;
+    int32 type = 3;
+    int32 category = 4;
+    string name = 5;
+    string developer = 6;
+    Offer offer = 8;
+    Availability availability = 9;
+    repeated Artwork artworks = 10;
+    AppMetadataWrapper app_metadata_wrapper = 13;
+    AggregateRating aggregate_rating = 14;
+    Annotation annotation = 15;
+    string details_url = 16;
+    bool reusable_details = 21;
+    bool mature = 22;
+    AdditionalAppInfo additional_app_info = 25;
+    string description_short = 27;
+    bool available_for_preregistration = 29;
+    string review_questions_url = 34;
+    string review_summary_url = 39;
+  }
+
+  message BulkAppWrapper {
+    BulkApp app = 1;
+  }
+
+  repeated BulkAppWrapper apps = 1;
+}

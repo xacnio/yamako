@@ -1,0 +1,147 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Aurora OSS
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+syntax = "proto3";
+
+package GooglePlay.V2;
+
+option java_package = "com.aurora.gplayapi.proto.v2";
+option java_multiple_files = true;
+
+message HttpCookie {
+  string name = 1;
+  string value = 2;
+}
+
+message FilePatch {
+  int64 version_code = 1;
+  string sha1 = 2;
+  string download_url = 3;
+  int32 patch_format = 4;
+  int64 max_patch_size = 5;
+  string base_version = 7;
+  string base_sha256 = 8;
+}
+
+message DeltaFile {
+  int32 type = 1;
+  int64 size = 2;
+  string download_url = 3;
+  repeated DeltaChunk chunks = 4;
+}
+
+message DeltaChunk {
+  string download_url = 1;
+  string field2 = 2;
+  int64 size = 3;
+}
+
+message DexMetadata {
+  int64 size = 1;
+  string sha256 = 2;
+  string download_url = 3;
+  DeltaFile delta_file = 5;
+}
+
+message MerkleTree {
+  string download_url = 1;
+  int64 size = 2;
+  string sha256 = 3;
+}
+
+message IncrementalSignature {
+  MerkleTree merkle_tree = 1;
+  bytes v4_signature = 2;
+}
+
+message NuggetFile {
+  string download_url = 1;
+  int64 size = 2;
+  string sha256 = 3;
+  DeltaFile delta_file = 4;
+}
+
+message Nuggets {
+  repeated string idle_nugget_file_sha256 = 1;
+  NuggetFile idle_nugget = 2;
+  NuggetFile rest_nugget = 3;
+}
+
+message ReadLogConfig {
+  int64 field1 = 1;
+  int32 digest_behavior = 2;
+  double sample_rate = 3;
+  bool marked_for_removal = 4;
+}
+
+message EncryptionParams {
+  int32 version = 1;
+  string encryption_key = 2;
+  string hmac_key = 3;
+}
+
+message FileMetadata {
+  int32 file_type = 1;
+  int64 version_code = 2;
+  int64 size = 3;
+  string download_url = 4;
+  FilePatch file_patch = 5;
+  int64 delta_size = 6;
+  string delta_download_url = 7;
+  string sha1 = 8;
+}
+
+message SplitDelivery {
+  string name = 1;
+  int64 download_size = 2;
+  int64 delta_size = 3;
+  string sha1 = 4;
+  string download_url = 5;
+  string delta_download_url = 6;
+  FilePatch file_patch = 7;
+  DeltaFile delta_file = 8;
+  string sha256 = 9;
+  DexMetadata dex_metadata = 11;
+  IncrementalSignature incremental_signature = 12;
+  string md5 = 15;
+  DeltaFile alternate_delta_file = 16;
+}
+
+message AppDelivery {
+  int64 download_size = 1;
+  string sha1 = 2;
+  string download_url = 3;
+  repeated FileMetadata extra_files = 4;
+  repeated HttpCookie cookies = 5;
+  bool forward_locked = 6;
+  int64 refund_timeout = 7;
+  // Play treats an absent value as true, so presence has to survive parsing.
+  optional bool server_initiated = 8;
+  int64 post_install_refund_window_millis = 9;
+  bool immediate_start_needed = 10;
+  FilePatch file_patch = 11;
+  EncryptionParams encryption_params = 12;
+  string delta_download_url = 13;
+  int64 delta_size = 14;
+  repeated SplitDelivery split_delivery = 15;
+  int32 install_location = 16;
+  int64 type = 17;
+  DeltaFile delta_file = 18;
+  string sha256_hash = 19;
+  DexMetadata dex_metadata = 21;
+  IncrementalSignature incremental_signature = 22;
+  bool read_log_logging_allowed = 24;
+  Nuggets nuggets = 25;
+  string md5 = 26;
+  bool licensing_v2_enabled = 27;
+  ReadLogConfig read_log_config = 28;
+  int32 served_version_code = 29;
+  DeltaFile alternate_delta_file = 30;
+}
+
+message DeliveryResponse {
+  int32 status = 1;
+  AppDelivery app_delivery = 2;
+}

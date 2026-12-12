@@ -1,0 +1,23 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Aurora OSS
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+syntax = "proto3";
+
+package GooglePlay.V2;
+
+option java_package = "com.aurora.gplayapi.proto.v2";
+option java_multiple_files = true;
+
+import "v2/Delivery.proto";
+import "v2/BulkDetails.proto";
+
+message PlayResponse {
+  Payload payload = 1;
+}
+
+message Payload {
+  BulkDetailsResponse bulk_details_response = 19;
+  DeliveryResponse delivery_response = 21;
+}

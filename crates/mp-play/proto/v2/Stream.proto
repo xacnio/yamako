@@ -1,0 +1,155 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Aurora OSS
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+syntax = "proto3";
+
+package GooglePlay.V2;
+
+option java_package = "com.aurora.gplayapi.proto.v2";
+option java_multiple_files = true;
+
+import "v2/Generic.proto";
+import "v2/Item.proto";
+
+/*
+ * The account-only streams (getHomeStream, getDeveloperPageStream, and the streamNode pages that
+ * continue them) answer with an empty ResponseWrapper.payload and put their content here instead:
+ * the same top-level message as ResponseWrapper and ItemResponse, read for its fields 11 and 12.
+ * Field 11 is byte-identical to getItems' item list; field 12 is a tree of nodes that arranges
+ * those items into modules. Only the fields that reach a model are declared.
+ */
+message StreamResponse {
+  repeated ItemResponse.Item item = 11;
+  StreamTree tree = 12;
+}
+
+message StreamTree {
+  repeated StreamPage page = 1;
+  repeated StreamNode node = 2;
+}
+
+/* A page is addressed by the URL it was requested with; its children are the page's modules. */
+message StreamPage {
+  StreamPageKey key = 1;
+  StreamPageContent content = 2;
+}
+
+message StreamPageKey {
+  oneof key {
+    string url = 1;
+  }
+}
+
+message StreamPageContent {
+  StreamChildren children = 2;
+}
+
+/*
+ * next_page_token continues the list: Play re-requests the parent's own URL (a page's or a
+ * url-keyed node's) with the token appended as the ptkn query parameter.
+ */
+message StreamChildren {
+  repeated StreamNodeKey key = 1;
+  string next_page_token = 2;
+}
+
+/*
+ * Module nodes are keyed by their own streamNode URL; item nodes by an opaque id. A child whose
+ * key has no StreamNode in the same response is fetched lazily by the client.
+ */
+message StreamNodeKey {
+  oneof key {
+    string url = 1;
+    string id = 2;
+  }
+}
+
+message StreamNode {
+  StreamNodeKey key = 1;
+  StreamNodeContent content = 2;
+}
+
+message StreamNodeContent {
+  StreamElement element = 1;
+  StreamChildren children = 2;
+  StreamItemRef item = 3;
+}
+
+/* Joins an item node to its entry in StreamResponse.item, by the same docid. */
+message StreamItemRef {
+  StreamItemKey key = 1;
+}
+
+message StreamItemKey {
+  StringWrapper id = 1;
+}
+
+message StreamElement {
+  StreamModule module = 1;
+}
+
+/*
+ * One module per node, in a oneof of some 250 types. Only the three whose own fields reach a
+ * model are declared; most of the rest carry a ModuleHeader at a fixed field, which the mapper
+ * reads off the raw bytes (see StreamTreeMapper).
+ */
+message StreamModule {
+  oneof module {
+    ClusterModule cluster = 2;
+    DeveloperHeaderModule developer_header = 46;
+    TextModule text = 62;
+  }
+}
+
+message ModuleHeader {
+  string title = 1;
+  string subtitle = 3;
+  ItemResponse.Image.Metadata image = 4;
+  ModuleLink link = 6;
+}
+
+/* An action; only the browse-stream variant carries a URL a client can fetch. */
+message ModuleLink {
+  oneof action {
+    BrowseLink browse = 3;
+  }
+}
+
+message BrowseLink {
+  string url = 1;
+}
+
+/* Carries its title and link twice: inline (1-3) and in the common header (6). */
+message ClusterModule {
+  string title = 1;
+  string subtitle = 2;
+  ModuleLink link = 3;
+  ModuleHeader header = 6;
+}
+
+message DeveloperHeaderModule {
+  string title = 1;
+  ItemResponse.Image.Metadata icon = 3;
+  oneof cover {
+    ItemResponse.Image.Metadata cover_image = 4;
+    CoverMedia cover_media = 5;
+  }
+}
+
+message CoverMedia {
+  ItemResponse.Image.Metadata image = 2;
+}
+
+message TextModule {
+  ModuleHeader header = 1;
+  oneof body {
+    string text = 3;
+    FormattedText formatted_text = 4;
+  }
+}
+
+message FormattedText {
+  string text = 2;
+}

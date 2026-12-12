@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["crates/mp-core", "crates/mp-github", "crates/mp-play", "crates/mp-security", "crates/mp-stores", "crates/mp-engine", "crates/mp-app"]
+# mp-app (and vendored gpui-mobile) only build for Android: scripts/build-android.ps1
+default-members = ["crates/mp-core", "crates/mp-github", "crates/mp-play", "crates/mp-security", "crates/mp-stores", "crates/mp-engine"]
+exclude = ["vendor/gpui-mobile"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+thiserror = "2"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["rustls", "json", "gzip"] }
+sha2 = "0.10"
+hex = "0.4"
+
+mp-core = { path = "crates/mp-core" }
+mp-github = { path = "crates/mp-github" }
+mp-play = { path = "crates/mp-play" }
+mp-engine = { path = "crates/mp-engine" }
+mp-security = { path = "crates/mp-security" }
+mp-stores = { path = "crates/mp-stores" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

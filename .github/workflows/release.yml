@@ -1,0 +1,113 @@
+# Signed APK for every v* tag. All releases must use the same key for self-update.
+# Secrets: YAMAKO_KEYSTORE_B64, YAMAKO_KEYSTORE_PASSWORD, YAMAKO_KEY_ALIAS, YAMAKO_KEY_PASSWORD
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-36
+
+      - name: NDK
+        run: sdkmanager "ndk;27.0.12077973"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Check version matches tag
+        run: |
+          v=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')
+          test "v$v" = "${GITHUB_REF_NAME}" || { echo "Cargo.toml version $v != tag ${GITHUB_REF_NAME}"; exit 1; }
+
+      - name: Tests
+        run: cargo test
+
+      - name: Rust library
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.0.12077973
+        run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 -o android/app/src/main/jniLibs build -p mp-app --release
+
+      - name: APK
+        working-directory: android
+        env:
+          YAMAKO_KEYSTORE_PASSWORD: ${{ secrets.YAMAKO_KEYSTORE_PASSWORD }}
+          YAMAKO_KEY_ALIAS: ${{ secrets.YAMAKO_KEY_ALIAS }}
+          YAMAKO_KEY_PASSWORD: ${{ secrets.YAMAKO_KEY_PASSWORD }}
+        run: |
+          echo "${{ secrets.YAMAKO_KEYSTORE_B64 }}" | base64 -d > "$RUNNER_TEMP/release.jks"
+          export YAMAKO_KEYSTORE="$RUNNER_TEMP/release.jks"
+          chmod +x gradlew
+          ./gradlew assembleRelease --console=plain -Pyamako.split=true -Pyamako.abis=arm64-v8a,armeabi-v7a,x86_64
+          v="${GITHUB_REF_NAME#v}"
+          for abi in universal arm64-v8a armeabi-v7a x86_64; do
+            cp "app/build/outputs/apk/release/app-$abi-release.apk" "../yamako-$v-$abi.apk"
+          done
+
+      - name: Release notes
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          prev=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          {
+            echo "## What's new"
+            echo
+            git log --no-merges --format='- %s' ${prev:+$prev..}"$GITHUB_REF_NAME"
+            echo
+            echo "## Download"
+            echo
+            echo "Not sure which one? Take **arm64-v8a**, it fits almost every phone. The universal APK runs everywhere but is bigger."
+            echo
+            echo "| File | For | Size |"
+            echo "|---|---|---|"
+            for row in "arm64-v8a|Most phones (64-bit ARM)" "armeabi-v7a|Older 32-bit phones" "x86_64|Emulators and Chromebooks" "universal|Any device"; do
+              abi="${row%%|*}"; f="yamako-$v-$abi.apk"
+              size=$(du -m "$f" | cut -f1)
+              echo "| [\`$f\`](https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$f) | ${row#*|} | $size MB |"
+            done
+            echo
+            echo "<details><summary>SHA-256</summary>"
+            echo
+            echo '```'
+            sha256sum yamako-*.apk
+            echo '```'
+            echo "</details>"
+            if [ -n "$prev" ]; then
+              echo
+              echo "**Full changelog:** https://github.com/$GITHUB_REPOSITORY/compare/$prev...$GITHUB_REF_NAME"
+            fi
+          } > notes.md
+          cat notes.md
+
+      # Universal first: older Yamako versions update from the first APK.
+      - uses: softprops/action-gh-release@v2
+        with:
+          body_path: notes.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            yamako-*-universal.apk
+            yamako-*-arm64-v8a.apk
+            yamako-*-armeabi-v7a.apk
+            yamako-*-x86_64.apk
