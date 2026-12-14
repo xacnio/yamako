@@ -251,7 +251,7 @@ pub struct Preview {
 pub fn preview(names: &[(&str, bool)], filter: &str, repo: &str) -> Preview {
     let assets: Vec<Asset> = names
         .iter()
-        .map(|(name, _)| Asset { name: (*name).into(), size: 0, browser_download_url: String::new(), digest: None, content_type: None })
+        .map(|(name, _)| Asset { name: (*name).into(), size: 0, browser_download_url: String::new(), digest: None, content_type: None, url: None })
         .collect();
     let filter = filter.trim();
     let matched: Vec<bool> = names
@@ -523,6 +523,7 @@ mod tests {
             browser_download_url: String::new(),
             digest: None,
             content_type: None,
+            url: None,
         }
     }
 

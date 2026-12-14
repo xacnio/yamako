@@ -95,7 +95,7 @@ const INDEX: &[(&str, &str, Target)] = &[
     ("Run now", "check updates", Target::Updates),
     ("Use mobile data", "wifi network cellular", Target::Updates),
     ("Monthly limit", "mobile data usage", Target::Updates),
-    ("GitHub token", "rate limit api", Target::Updates),
+    ("GitHub token", "rate limit api private", Target::Updates),
     ("After installing", "apk cache keep delete", Target::Updates),
     ("Clear downloaded APKs", "cache storage", Target::Updates),
     ("Notifications", "permission alerts", Target::Permissions),

@@ -424,6 +424,7 @@ impl GitHub {
             browser_download_url: url.to_string(),
             digest: None,
             content_type: None,
+            url: None,
         };
         self.download(&asset, dest, progress)
     }

@@ -49,6 +49,9 @@ pub struct Asset {
     pub digest: Option<String>,
     #[serde(default)]
     pub content_type: Option<String>,
+    /// API URL; downloads private files with a token.
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 impl Release {
@@ -128,7 +131,8 @@ impl Default for GitHub {
 }
 
 impl GitHub {
-    /// `token` is optional; it only raises the API rate limit (60/h anonymous).
+    /// `token` is optional; it raises the API rate limit (60/h anonymous) and
+    /// reads the user's private repositories.
     pub fn new(token: Option<String>) -> Self {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(60)))
@@ -227,12 +231,19 @@ impl GitHub {
         mut progress: impl FnMut(u64, u64),
     ) -> Result<()> {
         let tmp = dest.with_extension("part");
-        let mut resp = self
-            .agent
-            .get(&asset.browser_download_url)
-            .header("Accept", "application/octet-stream")
-            .call()
-            .with_context(|| format!("download {}", asset.name))?;
+        let url = &asset.browser_download_url;
+        let mut resp = match self.agent.get(url).header("Accept", "application/octet-stream").call() {
+            Ok(r) => r,
+            // A private repo's file needs the token, through the API.
+            Err(ureq::Error::StatusCode(404)) if self.token.is_some() => {
+                let api = self.private_asset_url(url).with_context(|| format!("download {}", asset.name))?;
+                self.authed(self.agent.get(&api))
+                    .header("Accept", "application/octet-stream")
+                    .call()
+                    .with_context(|| format!("download {}", asset.name))?
+            }
+            Err(e) => return Err(e).with_context(|| format!("download {}", asset.name)),
+        };
         let total = asset.size;
         let mut reader = resp.body_mut().with_config().limit(u64::MAX).reader();
         let mut file = std::fs::File::create(&tmp)?;
@@ -264,8 +275,34 @@ impl GitHub {
 
     /// Fetch a small text/JSON file (e.g. a patches list asset).
     pub fn fetch_string(&self, url: &str) -> Result<String> {
-        let mut resp = self.agent.get(url).call().with_context(|| format!("GET {url}"))?;
+        let mut req = self.agent.get(url);
+        // Lets files of the user's private repos load; sent to GitHub only.
+        if url.starts_with("https://raw.githubusercontent.com/") {
+            req = self.authed(req);
+        }
+        let mut resp = req.call().with_context(|| format!("GET {url}"))?;
         Ok(resp.body_mut().read_to_string()?)
+    }
+
+    fn authed<B>(&self, req: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
+        match &self.token {
+            Some(t) => req.header("Authorization", &format!("Bearer {t}")),
+            None => req,
+        }
+    }
+
+    /// API download URL of `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>`.
+    fn private_asset_url(&self, url: &str) -> Result<String> {
+        let path = url.strip_prefix("https://github.com/").context("not a GitHub release file")?;
+        let parts: Vec<&str> = path.splitn(6, '/').collect();
+        let [owner, repo, "releases", "download", tag, name] = parts[..] else { bail!("not a GitHub release file") };
+        let rel: Release = self.api_json(&format!("{API}/repos/{owner}/{repo}/releases/tags/{tag}"))?;
+        let name = name.replace("%20", " ");
+        rel.assets
+            .iter()
+            .find(|a| a.name == name)
+            .and_then(|a| a.url.clone())
+            .with_context(|| format!("{owner}/{repo} {tag} has no {name}"))
     }
 }
 
