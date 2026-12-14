@@ -214,13 +214,17 @@ impl Yamako {
     /// Store builds for the version list of app page `page`: the tested
     /// versions each store has, then its newest. `verdict` labels a version
     /// like Play's rows.
-    pub(super) fn store_sources(&self, page: &str, tested: &[String], verdict: &dyn Fn(&str) -> (String, u32)) -> Vec<(Source, String, u32)> {
+    /// With `all`, every build each store lists.
+    pub(super) fn store_sources(&self, page: &str, tested: &[String], verdict: &dyn Fn(&str) -> (String, u32), all: bool) -> Vec<(Source, String, u32)> {
         let Some(Some(list)) = self.store_offers.get(self.base(page)) else { return vec![] };
         let order = self.enabled_stores(page);
         let mut out = Vec::new();
         for store in order {
             let Some((_, Ok(offers))) = list.iter().find(|(s, _)| *s == store) else { continue };
             let mut picked: Vec<&Offer> = Vec::new();
+            if all {
+                picked.extend(offers.iter());
+            }
             for v in tested {
                 if let Some(o) = offers.iter().find(|o| same_version(&o.version_name, v)) {
                     if !picked.contains(&o) {
@@ -233,21 +237,9 @@ impl Yamako {
                     picked.push(o);
                 }
             }
-            for o in picked.into_iter().take(PER_STORE) {
+            for o in picked.into_iter().take(if all { usize::MAX } else { PER_STORE }) {
                 let (note, color) = verdict(&o.version_name);
-                let mut label = store.name().to_string();
-                match (&o.publisher, store) {
-                    (Some(p), Store::Aptoide) => label.push_str(&format!(" (store “{p}”)")),
-                    (Some(p), _) => label.push_str(&format!(" · {p}")),
-                    _ => {}
-                }
-                if o.split {
-                    label.push_str(" · split bundle");
-                }
-                if store.is_web() {
-                    label.push_str(" · opens a browser page");
-                }
-                out.push((Source::Store { offer: o.clone() }, format!("{label}{note}"), color));
+                out.push((Source::Store { offer: o.clone() }, format!("{}{note}", offer_label(o)), color));
             }
         }
         out
@@ -735,3 +727,19 @@ pub(super) fn learn_play_signer(e: &mp_engine::Engine, pkg: &str, files: &[std::
     }
 }
 
+/// Store name plus who uploaded the build and how it downloads.
+pub(super) fn offer_label(o: &Offer) -> String {
+    let mut label = o.store.name().to_string();
+    match (&o.publisher, o.store) {
+        (Some(p), Store::Aptoide) => label.push_str(&format!(" (store “{p}”)")),
+        (Some(p), _) => label.push_str(&format!(" · {p}")),
+        _ => {}
+    }
+    if o.split {
+        label.push_str(" · split bundle");
+    }
+    if o.store.is_web() {
+        label.push_str(" · opens a browser page");
+    }
+    label
+}

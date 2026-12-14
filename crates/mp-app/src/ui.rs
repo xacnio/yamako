@@ -18,6 +18,7 @@ mod security;
 mod stores;
 mod pull;
 mod tasks;
+mod versions;
 
 use settings::SettingsPage;
 use security::{permission_diff_card, SecState};
@@ -112,6 +113,8 @@ enum Screen {
     SettingsPage(SettingsPage),
     /// Everything running right now.
     Tasks,
+    /// Every version of an app the sources offer.
+    Versions(String),
 }
 
 impl Screen {
@@ -252,7 +255,7 @@ enum Input {
     ReleaseFilter,
     /// The APK filter of a tracked repository being edited.
     ReleaseDraft,
-    /// A GitHub token, for a higher API limit.
+    /// A GitHub token, for a higher API limit and private repositories.
     Token,
     SettingsSearch,
 }
@@ -350,6 +353,8 @@ pub struct Yamako {
     pull: Option<f32>,
     /// App from a patch link, opened once its bundle is added.
     pending_app: Option<String>,
+    /// The Versions screen lists only tested versions.
+    versions_tested_only: bool,
     /// Demo mode (ui/demo.rs).
     demo: bool,
     toast: Option<(String, bool, Instant)>,
@@ -596,6 +601,7 @@ impl Yamako {
             job_notice: RefCell::new(String::new()),
             pull: None,
             pending_app: None,
+            versions_tested_only: false,
             demo,
             toast: None,
             shizuku: platform::shizuku_state(),
@@ -1017,9 +1023,9 @@ impl Yamako {
                 "gh-token",
                 "GitHub token",
                 if has {
-                    "Set: GitHub allows 5000 requests an hour"
+                    "Set: 5000 requests an hour, and your private repositories load"
                 } else {
-                    "Optional. Without one GitHub allows 60 requests an hour, which many tracked repositories can use up"
+                    "Optional. Raises GitHub's limit of 60 requests an hour, and lets bundles from your private repositories load"
                 },
                 value_text(if has { "Change" } else { "Add" }),
                 cx.listener(|this, _, _, cx| {
@@ -2092,9 +2098,10 @@ impl Yamako {
                 bar.into_any_element()
             }
             Screen::Discover => self.search_header(cx),
-            Screen::App(_) | Screen::Job | Screen::Updates | Screen::Permissions | Screen::Release(_) | Screen::Credits | Screen::SettingsPage(_) | Screen::Tasks => {
+            Screen::App(_) | Screen::Job | Screen::Updates | Screen::Permissions | Screen::Release(_) | Screen::Credits | Screen::SettingsPage(_) | Screen::Tasks | Screen::Versions(_) => {
                 let title_text = match &self.screen {
                     Screen::Tasks => "Tasks".to_string(),
+                    Screen::Versions(_) => "Versions".to_string(),
                     Screen::Job => "Patching".to_string(),
                     Screen::Credits => "Credits".to_string(),
                     Screen::SettingsPage(p) => p.title().to_string(),
@@ -3083,33 +3090,10 @@ impl Yamako {
         let play_on = self.enabled_stores(page).contains(&mp_core::settings::Store::GooglePlay);
         // A clone is made from the original app's APK.
         let pkg = self.base(pkg);
-        use mp_core::version::is_newer;
         let mut out = Vec::new();
-        // Versions the bundles were tested with, from every bundle with
-        // dedicated patches for the app. A bundle without a list = any version.
-        let support: Vec<mp_github::patches::AppSupport> =
-            self.support.iter().flat_map(|(_, a)| a).filter(|a| a.package == pkg).cloned().collect();
-        let any_version = support.is_empty() || support.iter().any(|s| s.versions.is_empty());
-        let versions: Vec<&mp_github::patches::SupportedVersion> = support.iter().flat_map(|s| s.versions.iter()).collect();
-        let newest = versions
-            .iter()
-            .map(|v| v.version.as_str())
-            .max_by(|a, b| mp_core::version::Version::parse(a).cmp(&mp_core::version::Version::parse(b)))
-            .map(str::to_string);
-        let verdict = |v: &str| -> (String, u32) {
-            if any_version {
-                return (String::new(), GREEN);
-            }
-            match versions.iter().filter(|x| x.version == v).map(|x| x.experimental).min() {
-                Some(false) => (" · tested with the patches".into(), GREEN),
-                Some(true) => (" · experimental support".into(), ACCENT),
-                None => match &newest {
-                    Some(n) if is_newer(v, n) => (format!(" · newer than the patches were tested on (up to {n}), some may fail"), YELLOW),
-                    Some(n) => (format!(" · not a tested version (newest tested: {n})"), YELLOW),
-                    None => (String::new(), YELLOW),
-                },
-            }
-        };
+        let judge = self.version_verdict(pkg);
+        let versions = &judge.versions;
+        let verdict = |v: &str| judge.of(v);
 
         if let Some(Ok(play)) = self.details.get(self.base(pkg)).filter(|_| play_on) {
             let (note, color) = verdict(&play.version_name);
@@ -3119,7 +3103,7 @@ impl Yamako {
                 color,
             ));
             let mut offered: Vec<String> = vec![play.version_name.clone()];
-            for v in &versions {
+            for v in versions {
                 if offered.contains(&v.version) {
                     continue;
                 }
@@ -3145,7 +3129,7 @@ impl Yamako {
             }
         }
         let tested: Vec<String> = versions.iter().map(|v| v.version.clone()).collect();
-        out.extend(self.store_sources(page, &tested, &verdict));
+        out.extend(self.store_sources(page, &tested, &verdict, false));
         // Tested versions first, then the user's source order.
         let rank = |src: &Source| match src {
             Source::Play { .. } => self.store_rank(page, mp_core::settings::Store::GooglePlay),
@@ -3857,8 +3841,12 @@ impl Yamako {
         let total: usize = groups.iter().map(|g| g.3.len()).sum();
 
         // Version choice
-        let sources = self.sources_for(pkg);
+        let mut sources = self.sources_for(pkg);
         let chosen = self.chosen.get(pkg).cloned().or_else(|| sources.first().map(|s| s.0.clone()));
+        if let Some(c) = chosen.as_ref().filter(|c| !sources.iter().any(|s| &s.0 == *c)) {
+            let (note, color) = self.version_verdict(pkg).of(c.version_name().unwrap_or_default());
+            sources.insert(0, (c.clone(), format!("{}{note}", self.source_label(pkg, c)), color));
+        }
         col = col.child(section("Version"));
         if sources.is_empty() {
             col = col.child(hint(if self.enabled_stores(pkg).contains(&mp_core::settings::Store::GooglePlay) {
@@ -3907,6 +3895,27 @@ impl Yamako {
             );
         }
         if !sources.is_empty() {
+            let p = pkg.to_string();
+            versions = versions.child(
+                div()
+                    .id("all-versions")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .px_4()
+                    .py_3()
+                    .border_t_1()
+                    .border_color(rgb(BORDER))
+                    .child(icon("history", 22.0, ACCENT))
+                    .child(div().flex_1().min_w(px(0.0)).text_sm().font_weight(FontWeight::MEDIUM).text_color(rgb(ACCENT)).child("All versions"))
+                    .child(icon("chevron", 20.0, SUBTEXT))
+                    .child(ink(12.0))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let p = p.clone();
+                        this.after_ripple(cx, move |this, _| this.go(Screen::Versions(p)));
+                    })),
+            );
             col = col.child(versions);
         }
         if let Some(h) = self.store_hint(pkg) {
@@ -5429,6 +5438,7 @@ impl Render for Yamako {
             Screen::SettingsPage(p) => self.render_settings_page(p, cx),
             Screen::Release(repo) => self.render_release(&repo, cx),
             Screen::Tasks => self.render_tasks(cx),
+            Screen::Versions(pkg) => self.render_versions(&pkg, cx),
         };
         self.sync_job_notice();
 
