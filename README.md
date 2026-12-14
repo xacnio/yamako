@@ -70,7 +70,10 @@ Yamako also updates apps installed from GitHub releases, and itself.
   store can't hand you a different app.
 - **Patch bundles.** Add Morphe bundles from a GitHub repository, a direct link
   or community catalogs. Browse patches with their descriptions and options, and
-  pick the app version to patch.
+  pick the app version to patch, older ones included.
+- **Ad patches.** [Yamako Patches](https://github.com/xacnio/yamako-patches) comes
+  with the app: it blocks AdMob, Unity Ads and AppLovin MAX ads in any app, and can
+  give rewards without watching the ad.
 - **Security review.** Yamako reads the code of a patch bundle and shows what it
   can reach: network, personal data, code loading, permissions and crypto. When
   a patched app asks for new permissions, you see the difference first.

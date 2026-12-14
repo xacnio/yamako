@@ -94,6 +94,29 @@ pub struct BundleCatalog {
     pub builtin: bool,
 }
 
+pub fn default_sources() -> Vec<PatchSource> {
+    let s = |name: &str, repo: &str| PatchSource { name: name.into(), repo: repo.into(), enabled: true, channel: UpdateChannel::Stable };
+    vec![s("Morphe", "MorpheApp/morphe-patches"), s("Yamako Patches", "xacnio/yamako-patches")]
+}
+
+/// Settings saved before `offered_sources` existed already had Morphe.
+fn legacy_offered() -> Vec<String> {
+    vec!["MorpheApp/morphe-patches".into()]
+}
+
+/// Adds the default bundles a settings file hasn't been offered yet.
+pub fn fill_sources(settings: &mut Settings) {
+    for d in default_sources() {
+        if settings.offered_sources.iter().any(|r| r.eq_ignore_ascii_case(&d.repo)) {
+            continue;
+        }
+        if !settings.patch_sources.iter().any(|s| s.repo.eq_ignore_ascii_case(&d.repo)) {
+            settings.patch_sources.push(d.clone());
+        }
+        settings.offered_sources.push(d.repo);
+    }
+}
+
 pub fn default_catalogs() -> Vec<BundleCatalog> {
     let c = |name: &str, url: &str, kind| BundleCatalog { name: name.into(), url: url.into(), kind, enabled: true, builtin: true };
     vec![
@@ -243,6 +266,9 @@ pub struct Settings {
     pub self_update_auto: bool,
 
     pub patch_sources: Vec<PatchSource>,
+    /// Default bundles already added once; one the user removed stays removed.
+    #[serde(default = "legacy_offered")]
+    pub offered_sources: Vec<String>,
     /// Community bundle indexes shown on app pages.
     pub catalogs: Vec<BundleCatalog>,
     pub security: SecuritySettings,
@@ -277,7 +303,7 @@ pub struct Settings {
     /// Only download over unmetered networks in the background.
     pub wifi_only: bool,
 
-    /// Optional GitHub token; only raises the API rate limit.
+    /// Optional GitHub token: a higher API limit, and private repositories.
     pub github_token: Option<String>,
 
     /// Credentials of an imported signing keystore (e.g. Morphe Manager's);
@@ -296,12 +322,8 @@ impl Default for Settings {
             self_update_channel: UpdateChannel::Stable,
             self_update_check: true,
             self_update_auto: false,
-            patch_sources: vec![PatchSource {
-                name: "Morphe".into(),
-                repo: "MorpheApp/morphe-patches".into(),
-                enabled: true,
-                channel: UpdateChannel::Stable,
-            }],
+            patch_sources: default_sources(),
+            offered_sources: default_sources().into_iter().map(|s| s.repo).collect(),
             catalogs: default_catalogs(),
             security: SecuritySettings::default(),
             stores: default_stores(),
@@ -323,5 +345,25 @@ impl Default for Settings {
             signing_alias: None,
             signing_password: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    #[test]
+    fn offers_new_default_bundles_once() {
+        let old: Settings = serde_json::from_str(r#"{"patch_sources":[]}"#).unwrap();
+        let mut s = old;
+        fill_sources(&mut s);
+        let repos: Vec<&str> = s.patch_sources.iter().map(|p| p.repo.as_str()).collect();
+        assert_eq!(repos, ["xacnio/yamako-patches"]);
+        s.patch_sources.clear();
+        fill_sources(&mut s);
+        assert!(s.patch_sources.is_empty());
+        let mut new = Settings::default();
+        fill_sources(&mut new);
+        assert_eq!(new.patch_sources.len(), 2);
     }
 }

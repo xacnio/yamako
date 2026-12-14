@@ -335,6 +335,7 @@ impl Engine {
         mp_github::set_cache_dir(paths.root.join("cache").join("github"));
         let mut settings: Settings = store::load_or_default(&paths.settings());
         mp_core::settings::fill_stores(&mut settings.stores);
+        mp_core::settings::fill_sources(&mut settings);
         let library: Library = store::load_or_default(&paths.library());
         let session = std::fs::read(paths.play_auth()).ok().and_then(|b| serde_json::from_slice(&b).ok());
         let gh = GitHub::new(settings.github_token.clone());
