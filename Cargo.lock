@@ -2447,7 +2447,7 @@ dependencies = [
 
 [[package]]
 name = "mp-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -2467,7 +2467,7 @@ dependencies = [
 
 [[package]]
 name = "mp-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "log",
@@ -2477,7 +2477,7 @@ dependencies = [
 
 [[package]]
 name = "mp-engine"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "log",
@@ -2492,7 +2492,7 @@ dependencies = [
 
 [[package]]
 name = "mp-github"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "hex",
@@ -2506,7 +2506,7 @@ dependencies = [
 
 [[package]]
 name = "mp-play"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2525,7 +2525,7 @@ dependencies = [
 
 [[package]]
 name = "mp-security"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "log",
@@ -2535,7 +2535,7 @@ dependencies = [
 
 [[package]]
 name = "mp-stores"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "hex",
