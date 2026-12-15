@@ -171,6 +171,27 @@ pub fn download(offer: &Offer, dir: &Path, mut progress: impl FnMut(u64, u64), c
 
 /// CPU types this build of Yamako runs on, best first: the phone runs them too.
 pub fn device_abis() -> &'static [&'static str] {
+    // The phone's own list: newer ones run 64-bit code only.
+    static ABIS: std::sync::OnceLock<&'static [&'static str]> = std::sync::OnceLock::new();
+    ABIS.get_or_init(|| system_abis().unwrap_or_else(built_abis))
+}
+
+fn system_abis() -> Option<&'static [&'static str]> {
+    if !cfg!(target_os = "android") {
+        return None;
+    }
+    let out = std::process::Command::new("/system/bin/getprop").arg("ro.product.cpu.abilist").output().ok()?;
+    let list: Vec<&'static str> = String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .split(',')
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+    (!list.is_empty()).then(|| &*Box::leak(list.into_boxed_slice()))
+}
+
+fn built_abis() -> &'static [&'static str] {
     if cfg!(target_arch = "aarch64") {
         &["arm64-v8a", "armeabi-v7a", "armeabi"]
     } else if cfg!(target_arch = "arm") {
@@ -182,13 +203,23 @@ pub fn device_abis() -> &'static [&'static str] {
     }
 }
 
-/// Why a single APK can't run here: it has native code, none for this CPU.
-/// Split bundles carry per-CPU splits and are left to the installer.
+/// Why a download can't run here: it has native code, none for this CPU.
 fn abi_problem(path: &Path) -> Option<String> {
-    if path.extension().is_some_and(|e| e != "apk") {
-        return None;
-    }
     let names = zip_names(path).ok()?;
+    if path.extension().is_some_and(|e| e != "apk") {
+        // A bundle: its per-CPU splits are named like config.arm64_v8a.apk.
+        let abis: std::collections::BTreeSet<String> = names
+            .iter()
+            .filter_map(|n| {
+                let a = n.rsplit('/').next()?.strip_suffix(".apk")?.rsplit("config.").next()?.replace('_', "-");
+                ["arm64-v8a", "armeabi-v7a", "armeabi", "x86_64", "x86"].contains(&a.as_str()).then_some(a)
+            })
+            .collect();
+        if abis.is_empty() || device_abis().iter().any(|a| abis.contains(*a)) {
+            return None;
+        }
+        return Some(format!("is built for {} only", abis.into_iter().collect::<Vec<_>>().join(", ")));
+    }
     let abis: std::collections::BTreeSet<&str> =
         names.iter().filter_map(|n| n.strip_prefix("lib/")?.split('/').next()).filter(|a| !a.is_empty()).collect();
     if abis.is_empty() || device_abis().iter().any(|a| abis.contains(a)) {
@@ -336,9 +367,11 @@ mod apkpure {
 
     pub fn offers(package: &str) -> Result<Vec<Offer>> {
         let url = format!("https://tapi.pureapk.com/v3/get_app_his_version?package_name={package}&hl=en");
+        // Only a one-item list picks the CPU; otherwise it serves 32-bit ARM.
+        let device = format!(r#"{{"device_info":{{"abis":["{}"],"os_ver":"34"}}}}"#, device_abis()[0]);
         let Some(root) = get_json(
             &url,
-            &[("User-Agent", UA), ("Ual-Access-Businessid", "projecta"), ("Ual-Access-ProjectA", r#"{"device_info":{"os_ver":"34"}}"#)],
+            &[("User-Agent", UA), ("Ual-Access-Businessid", "projecta"), ("Ual-Access-ProjectA", &device)],
         )?
         else {
             return Ok(vec![]);
