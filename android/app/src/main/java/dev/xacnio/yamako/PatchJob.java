@@ -261,8 +261,16 @@ final class PatchJob {
             apk = new File(inputs.getString(0));
         } else {
             step("merge", "Merging split APKs");
-            File apks = new File(work, "input.apks");
-            packApks(inputs, apks);
+            // A single .xapk/.apks/.apkm already is a bundle; packing it again
+            // would hide its APKs (and OBBs) inside a nested zip.
+            String only = inputs.length() == 1 ? inputs.getString(0) : null;
+            File apks;
+            if (only != null && only.toLowerCase(java.util.Locale.ROOT).matches(".*\\.(xapk|apks|apkm)$")) {
+                apks = new File(only);
+            } else {
+                apks = new File(work, "input.apks");
+                packApks(inputs, apks);
+            }
             File mergeDir = new File(work, "merge");
             //noinspection ResultOfMethodCallIgnored
             mergeDir.mkdirs();
