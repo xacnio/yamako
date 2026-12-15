@@ -59,13 +59,13 @@ final class PatcherClient {
             public void handleMessage(Message msg) {
                 if (msg.what != PatcherService.MSG_EVENT) return;
                 try {
-                    JSONObject ev = new JSONObject(msg.getData().getString(PatcherService.KEY_JSON));
+                    JSONObject ev = new JSONObject(PatcherService.eventOf(msg));
                     String type = ev.optString("type");
                     if ("finished".equals(type) || "failed".equals(type)) {
                         result[0] = ev;
                         latch.countDown();
                     }
-                } catch (JSONException ignored) {
+                } catch (JSONException | java.io.IOException ignored) {
                 }
             }
         });
@@ -128,8 +128,9 @@ final class PatcherClient {
         @Override
         public void handleMessage(Message msg) {
             if (msg.what != PatcherService.MSG_EVENT) return;
-            String json = msg.getData().getString(PatcherService.KEY_JSON);
+            String json = null;
             try {
+                json = PatcherService.eventOf(msg);
                 JSONObject ev = new JSONObject(json);
                 String type = ev.optString("type");
                 if ("started".equals(type)) pid = ev.optInt("pid", -1);
@@ -138,6 +139,8 @@ final class PatcherClient {
                     return;
                 }
                 Events.send(ev);
+            } catch (java.io.IOException e) {
+                finish(Events.of("failed", "error", "Could not read the patcher result: " + e.getMessage()));
             } catch (JSONException e) {
                 Events.send(Events.of("log", "level", "warn", "msg", "bad patcher event: " + json));
             }

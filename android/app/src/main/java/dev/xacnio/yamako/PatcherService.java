@@ -14,6 +14,10 @@ import android.util.Log;
 
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+
 /**
  * Runs in the ":patcher" process. Receives requests (list or run) from the UI
  * and the background update job, runs them one at a time (the patcher and
@@ -25,6 +29,10 @@ public class PatcherService extends Service {
     static final int MSG_REQUEST = 1;
     static final int MSG_EVENT = 2;
     static final String KEY_JSON = "json";
+    /** Set instead of KEY_JSON when the event is too big for a binder call. */
+    static final String KEY_FILE = "file";
+    /** Binder calls fail past ~500 KB (a list from a 200-app bundle is more). */
+    private static final int MAX_INLINE = 200 * 1024;
     private static final String TAG = "Yamako/Patcher";
 
     private static final java.util.concurrent.ExecutorService QUEUE =
@@ -52,16 +60,49 @@ public class PatcherService extends Service {
         return messenger.getBinder();
     }
 
-    private static void send(Messenger reply, JSONObject event) {
+    private void send(Messenger reply, JSONObject event) {
         Message m = Message.obtain(null, MSG_EVENT);
         Bundle b = new Bundle();
-        b.putString(KEY_JSON, event.toString());
+        String json = event.toString();
+        if (json.length() > MAX_INLINE) {
+            try {
+                File f = File.createTempFile("event", ".json", getCacheDir());
+                try (java.io.Writer w = new java.io.OutputStreamWriter(
+                        new java.io.FileOutputStream(f), StandardCharsets.UTF_8)) {
+                    w.write(json);
+                }
+                b.putString(KEY_FILE, f.getPath());
+            } catch (IOException e) {
+                Log.e(TAG, "could not write event", e);
+                b.putString(KEY_JSON, Events.of("failed", "error", "Could not pass the result: " + e).toString());
+            }
+        } else {
+            b.putString(KEY_JSON, json);
+        }
         m.setData(b);
         try {
             reply.send(m);
         } catch (RemoteException e) {
             // That client is gone; other queued requests may still need us.
             Log.w(TAG, "client gone", e);
+        }
+    }
+
+    /** The event in a MSG_EVENT message, read (and removed) from a file if needed. */
+    static String eventOf(Message msg) throws IOException {
+        Bundle b = msg.getData();
+        String path = b.getString(KEY_FILE);
+        if (path == null) return b.getString(KEY_JSON);
+        File f = new File(path);
+        try {
+            byte[] data = new byte[(int) f.length()];
+            try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(f))) {
+                in.readFully(data);
+            }
+            return new String(data, StandardCharsets.UTF_8);
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
         }
     }
 
