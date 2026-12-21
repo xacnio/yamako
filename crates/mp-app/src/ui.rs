@@ -1312,6 +1312,25 @@ impl Yamako {
         self.set_patches(pkg, version.as_deref(), &[(source.to_string(), name.to_string(), on)]);
     }
 
+    /// Turns a bundle's patches on, off, or (`None`) back to defaults.
+    fn set_group(&mut self, pkg: &str, source: &str, names: &[String], on: Option<bool>) {
+        let version = self.target_version(pkg);
+        match on {
+            Some(on) => {
+                let changes: Vec<(String, String, bool)> =
+                    names.iter().map(|n| (source.to_string(), n.clone(), on)).collect();
+                self.set_patches(pkg, version.as_deref(), &changes);
+            }
+            None => {
+                // Toggles are stored as differences from the defaults.
+                if let Some(t) = self.library.app_mut(pkg).and_then(|a| a.patch_toggles.get_mut(source)) {
+                    t.retain(|n, _| !names.contains(n));
+                }
+                self.set_patches(pkg, version.as_deref(), &[]);
+            }
+        }
+    }
+
     /// Turn the failed patches off and run the job again.
     fn retry_without(&mut self, pkg: &str, source: Source, failed: &[String]) {
         let version = source_version(&source);
@@ -3991,6 +4010,30 @@ impl Yamako {
                 col = col.child(patch_card);
                 continue;
             }
+            let names: Vec<String> = offered.iter().map(|p| p.name.clone()).collect();
+            let mut bulk = div().flex().flex_row().flex_wrap().gap_2().px_4().pb_2();
+            for (j, (label, on)) in [("Select all", Some(true)), ("Defaults", None), ("Select none", Some(false))].into_iter().enumerate() {
+                let (pkg2, src2, names2) = (pkg.to_string(), src.clone(), names.clone());
+                bulk = bulk.child(
+                    div()
+                        .id(SharedString::from(format!("bulk-{gi}-{j}")))
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded(px(999.0))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(ACCENT))
+                        .child(label)
+                        .child(ink(999.0))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_group(&pkg2, &src2, &names2, on);
+                            cx.notify();
+                        })),
+                );
+            }
+            patch_card = patch_card.child(bulk);
             for (i, p) in offered.iter().enumerate() {
                 let on = chosen.contains(&p.name);
                 let (pname, pkg2, src2) = (p.name.clone(), pkg.to_string(), src.clone());
