@@ -40,6 +40,8 @@ public class PatcherService extends Service {
                     r -> new Thread(null, r, "morphe-patcher", 256L * 1024 * 1024));
     /** Requests queued or running; touched on the main thread only. */
     private static int active;
+    /** Whether a client is bound; touched on the main thread only. */
+    private static boolean bound;
 
     private final Messenger messenger = new Messenger(new Handler(Looper.getMainLooper()) {
         @Override
@@ -57,7 +59,30 @@ public class PatcherService extends Service {
 
     @Override
     public IBinder onBind(Intent intent) {
+        bound = true;
         return messenger.getBinder();
+    }
+
+    @Override
+    public void onRebind(Intent intent) {
+        bound = true;
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        bound = false;
+        exitWhenIdle();
+        return true; // get onRebind for the next client
+    }
+
+    /** Exits when idle and unbound; a bound client would see a crash. */
+    private void exitWhenIdle() {
+        Handler main = new Handler(Looper.getMainLooper());
+        main.postDelayed(() -> {
+            if (active > 0 || bound) return;
+            stopSelf();
+            Process.killProcess(Process.myPid());
+        }, 1000);
     }
 
     private void send(Messenger reply, JSONObject event) {
@@ -121,16 +146,9 @@ public class PatcherService extends Service {
             result = Events.of("failed", "error", msg, "trace", Events.stackTrace(t));
         }
         send(reply, result);
-        // When nothing else is queued: give the message a moment to leave,
-        // then free everything.
-        Handler main = new Handler(Looper.getMainLooper());
-        main.post(() -> {
+        new Handler(Looper.getMainLooper()).post(() -> {
             active--;
-            main.postDelayed(() -> {
-                if (active > 0) return;
-                stopSelf();
-                Process.killProcess(Process.myPid());
-            }, 500);
+            exitWhenIdle();
         });
     }
 }
