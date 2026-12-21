@@ -1744,11 +1744,83 @@ static SHOWN_KEYBOARD: std::sync::Mutex<Option<crate::KeyboardType>> = std::sync
 /// Called by [`super::host`] once a recreated Activity's surface is attached. A fresh
 /// IME session is started, which is what we want: the proxy is a new object.
 pub(crate) fn restore_keyboard() {
+    let editing = EDITING.lock().expect("poisoned").clone();
+    if let Some((keyboard_type, text, start, end)) = editing {
+        edit_text_android(keyboard_type, &text, start, end);
+        return;
+    }
     let keyboard_type = *SHOWN_KEYBOARD.lock().expect("poisoned");
     if let Some(keyboard_type) = keyboard_type {
         log::info!("restore_keyboard: re-showing {keyboard_type:?} on the new Activity");
         show_keyboard_android(keyboard_type);
     }
+}
+
+/// The field open with `edit_text_android`: keyboard, text, selection (UTF-16).
+static EDITING: std::sync::Mutex<Option<(crate::KeyboardType, String, usize, usize)>> =
+    std::sync::Mutex::new(None);
+
+pub(super) fn edit_state_changed(text: &str, start: usize, end: usize) {
+    if let Some(e) = EDITING.lock().expect("poisoned").as_mut() {
+        e.1 = text.to_string();
+        e.2 = start;
+        e.3 = end;
+    }
+}
+
+fn keyboard_kind(keyboard_type: crate::KeyboardType) -> i32 {
+    match keyboard_type {
+        crate::KeyboardType::Default => 0,
+        crate::KeyboardType::EmailAddress => 1,
+        crate::KeyboardType::Phone => 2,
+        crate::KeyboardType::NumberPad => 3,
+        crate::KeyboardType::URL => 4,
+        crate::KeyboardType::Decimal => 5,
+    }
+}
+
+/// See `GpuiInputActivity.gpuiEditText`.
+pub fn edit_text_android(keyboard_type: crate::KeyboardType, text: &str, start: usize, end: usize) {
+    *SHOWN_KEYBOARD.lock().expect("poisoned") = None;
+    *EDITING.lock().expect("poisoned") = Some((keyboard_type, text.to_string(), start, end));
+    let session = super::text_input::new_session();
+    let _ = with_env(|env| {
+        let activity = activity(env)?;
+        let jtext = env.new_string(text).map_err(|e| e.to_string())?;
+        let result = env.call_method(
+            &activity,
+            jni::jni_str!("gpuiEditText"),
+            jni::jni_sig!("(IJLjava/lang/String;II)V"),
+            &[
+                JValue::Int(keyboard_kind(keyboard_type)),
+                JValue::Long(session as i64),
+                JValue::Object(&jtext),
+                JValue::Int(start as i32),
+                JValue::Int(end as i32),
+            ],
+        );
+        env.exception_clear();
+        result.map_err(|e| e.to_string())?;
+        Ok(())
+    });
+}
+
+pub fn sync_edit_android(text: &str, start: usize, end: usize) {
+    edit_state_changed(text, start, end);
+    let session = super::text_input::current_session();
+    let _ = with_env(|env| {
+        let activity = activity(env)?;
+        let jtext = env.new_string(text).map_err(|e| e.to_string())?;
+        let result = env.call_method(
+            &activity,
+            jni::jni_str!("gpuiSyncEdit"),
+            jni::jni_sig!("(JLjava/lang/String;II)V"),
+            &[JValue::Long(session as i64), JValue::Object(&jtext), JValue::Int(start as i32), JValue::Int(end as i32)],
+        );
+        env.exception_clear();
+        result.map_err(|e| e.to_string())?;
+        Ok(())
+    });
 }
 
 /// Show the UI-thread EditText proxy supplied by GpuiInputActivity.
@@ -1757,6 +1829,7 @@ pub(crate) fn restore_keyboard() {
 /// supports composing text, commits and Unicode surrounding-text deletion.
 pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
     *SHOWN_KEYBOARD.lock().expect("poisoned") = Some(keyboard_type);
+    *EDITING.lock().expect("poisoned") = None;
     let kind = match keyboard_type {
         crate::KeyboardType::Default => 0,
         crate::KeyboardType::EmailAddress => 1,
@@ -1790,6 +1863,7 @@ pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
 /// Invalidates queued IME callbacks and clears the native composition buffer.
 pub fn hide_keyboard_android() {
     *SHOWN_KEYBOARD.lock().expect("poisoned") = None;
+    *EDITING.lock().expect("poisoned") = None;
     let session = super::text_input::new_session();
     let _ = with_env(|env| {
         let activity = activity(env)?;

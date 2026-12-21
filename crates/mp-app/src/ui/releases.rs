@@ -203,31 +203,24 @@ impl Yamako {
         }
     }
 
-    pub(super) fn apply_release_text(&mut self, typed: Vec<String>) {
-        self.releases.status = None;
-        let editing = self.input;
-        let field = match editing {
+    pub(super) fn release_text(&self, input: Input) -> &String {
+        match input {
+            Input::ReleaseFilter => &self.releases.filter,
+            Input::ReleaseDraft => &self.releases.draft,
+            _ => &self.releases.repo,
+        }
+    }
+
+    pub(super) fn release_field_mut(&mut self, input: Input) -> &mut String {
+        match input {
             Input::ReleaseFilter => &mut self.releases.filter,
             Input::ReleaseDraft => &mut self.releases.draft,
             _ => &mut self.releases.repo,
-        };
-        for input in typed {
-            match input.as_str() {
-                "\x08" | "\x7f" => {
-                    field.pop();
-                }
-                "\n" | "\r" => {
-                    if editing == Input::ReleaseDraft {
-                        self.save_release_draft();
-                    } else {
-                        self.submit_release();
-                    }
-                    return;
-                }
-                text if text.starts_with('\x1b') => {}
-                text => field.push_str(&text.replace(['\n', '\r'], "")),
-            }
         }
+    }
+
+    pub(super) fn release_text_changed(&mut self) {
+        self.releases.status = None;
     }
 
     pub(super) fn submit_release(&mut self) {
@@ -360,24 +353,14 @@ impl Yamako {
                     .bg(rgb(SURFACE_HI))
                     .overflow_hidden()
                     .when(typing, |d| d.border_2().border_color(rgb(ACCENT)))
-                    .child(
-                        div()
-                            .text_base()
-                            .text_color(rgb(if value.is_empty() && !typing {
-                                MUTED
-                            } else {
-                                TEXT
-                            }))
-                            .child(if value.is_empty() && !typing {
-                                placeholder.to_string()
-                            } else {
-                                value.to_string()
-                            }),
-                    )
-                    .when(typing, |d| d.child(self.caret()))
-                    .child(ink(16.0)).on_click(cx.listener(move |this, _, _, cx| {
+                    .child(if value.is_empty() && !typing {
+                        div().text_base().text_color(rgb(MUTED)).child(placeholder.to_string())
+                    } else {
+                        self.edit_view(input, value)
+                    })
+                    .child(ink(16.0)).on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         if this.releases.busy.is_none() {
-                            this.start_typing(input);
+                            this.tap_field(input, ev.position(), window);
                             cx.notify();
                         }
                     })),

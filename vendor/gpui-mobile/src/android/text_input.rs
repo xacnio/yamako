@@ -34,6 +34,10 @@ pub(super) fn new_session() -> u64 {
     session
 }
 
+pub(super) fn current_session() -> u64 {
+    SESSION.load(Ordering::Acquire)
+}
+
 pub(super) fn enqueue(event: ImeEvent) {
     if event.session == SESSION.load(Ordering::Acquire) {
         EVENTS.lock().push_back(event);
@@ -48,6 +52,21 @@ pub(super) fn drain(
     let events = std::mem::take(&mut *EVENTS.lock());
     for event in events {
         if event.session != SESSION.load(Ordering::Acquire) {
+            continue;
+        }
+        // A field whose text the Java proxy holds (`edit_text`).
+        if event.kind == 5 {
+            super::jni::edit_state_changed(&event.text, event.start, event.end);
+            let (start, end) = (event.start.min(event.end), event.start.max(event.end));
+            crate::dispatch_text_edit(crate::TextEdit::Changed {
+                start: crate::byte_offset(&event.text, start),
+                end: crate::byte_offset(&event.text, end),
+                text: event.text,
+            });
+            continue;
+        }
+        if event.kind == 6 {
+            crate::dispatch_text_edit(crate::TextEdit::Submit);
             continue;
         }
         if event.kind == 4 {

@@ -146,22 +146,6 @@ impl Yamako {
         }
     }
 
-    pub(super) fn apply_settings_query(&mut self, typed: Vec<String>) {
-        for t in typed {
-            match t.as_str() {
-                "\x08" | "\x7f" => {
-                    self.settings_query.pop();
-                }
-                "\n" | "\r" => {
-                    self.stop_typing();
-                    return;
-                }
-                s if s.starts_with('\x1b') => {}
-                s => self.settings_query.push_str(&s.replace(['\n', '\r'], "")),
-            }
-        }
-    }
-
     fn settings_search_field(&self, cx: &mut Context<Self>) -> AnyElement {
         let typing = self.typing && self.input == Input::SettingsSearch;
         let q = &self.settings_query;
@@ -175,8 +159,7 @@ impl Yamako {
                 .flex_row()
                 .items_center()
                 .overflow_hidden()
-                .child(div().text_base().text_color(rgb(TEXT)).child(q.clone()))
-                .when(typing, |d| d.child(self.caret()))
+                .child(self.edit_view(Input::SettingsSearch, q))
                 .into_any_element()
         };
         div()
@@ -200,8 +183,8 @@ impl Yamako {
                 })))
             })
             .child(ink(999.0))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.start_typing(Input::SettingsSearch);
+            .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                this.tap_field(Input::SettingsSearch, ev.position(), window);
                 cx.notify();
             }))
             .into_any_element()

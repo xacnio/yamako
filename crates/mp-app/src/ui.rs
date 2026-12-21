@@ -3,10 +3,14 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, px, rgb, AnyElement, ClickEvent, Context, FontWeight, SharedString, Task, Window};
+use gpui::{
+    canvas, div, prelude::*, px, rgb, AnyElement, Bounds, ClickEvent, Context, FontWeight, Pixels, Point, SharedString, Task, TextRun,
+    Window,
+};
 
 mod about;
 mod demo;
@@ -244,7 +248,7 @@ enum Confirm {
 }
 
 /// What the keyboard is typing into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Input {
     Search,
     Bundle,
@@ -324,7 +328,7 @@ impl Job {
 
 /// Text from the software keyboard, collected by the input callback and
 /// applied on the next render.
-static TYPED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static TYPED: Mutex<Vec<gpui_mobile::TextEdit>> = Mutex::new(Vec::new());
 
 pub struct Yamako {
     engine: Arc<Mutex<Engine>>,
@@ -379,6 +383,12 @@ pub struct Yamako {
     query: String,
     typing: bool,
     input: Input,
+    /// Selection (bytes) in the field being typed in.
+    edit_sel: (usize, usize),
+    /// The text the keyboard's editor holds for that field.
+    edit_synced: String,
+    /// Where each field's text was last drawn, to place the caret on a tap.
+    edit_bounds: Rc<RefCell<HashMap<Input, Bounds<Pixels>>>>,
     /// Bundle source being typed in Settings (`None` = field closed).
     bundle_input: Option<String>,
     /// The add-catalog field (None = closed).
@@ -632,6 +642,9 @@ impl Yamako {
             query: String::new(),
             typing: false,
             input: Input::Search,
+            edit_sel: (0, 0),
+            edit_synced: String::new(),
+            edit_bounds: Rc::default(),
             bundle_input: None,
             catalog_input: None,
             token_input: None,
@@ -870,12 +883,150 @@ impl Yamako {
         self.typing = true;
         self.caret_epoch = Instant::now();
         self.input = input;
-        gpui_mobile::set_text_input_callback(Some(Box::new(|t: &str| {
+        let text = self.field_text(input);
+        self.edit_sel = (text.len(), text.len());
+        gpui_mobile::set_text_edit_callback(Some(Box::new(|e| {
             if let Ok(mut v) = TYPED.lock() {
-                v.push(t.to_string());
+                v.push(e);
             }
         })));
-        gpui_mobile::show_keyboard_with_type(gpui_mobile::KeyboardType::Default);
+        let keyboard = match input {
+            Input::Bundle | Input::Catalog | Input::ReleaseRepo | Input::Token => gpui_mobile::KeyboardType::URL,
+            _ => gpui_mobile::KeyboardType::Default,
+        };
+        gpui_mobile::edit_text(keyboard, &text, text.len(), text.len());
+        self.edit_synced = text;
+    }
+
+    /// Starts typing with the caret where the field was tapped.
+    fn tap_field(&mut self, input: Input, pos: Point<Pixels>, window: &mut Window) {
+        if !(self.typing && self.input == input) {
+            self.start_typing(input);
+        }
+        if input == Input::Token {
+            return; // shown masked
+        }
+        let text = self.field_text(input);
+        let Some(b) = self.edit_bounds.borrow().get(&input).copied() else { return };
+        let i = if text.is_empty() || pos.x >= b.origin.x + b.size.width {
+            text.len()
+        } else {
+            let style = window.text_style();
+            let run = TextRun {
+                len: text.len(),
+                font: style.font(),
+                color: style.color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let line = window.text_system().shape_line(text.clone().into(), window.rem_size(), &[run], None);
+            line.closest_index_for_x(pos.x - b.origin.x)
+        };
+        self.edit_sel = (i, i);
+        self.caret_epoch = Instant::now();
+        gpui_mobile::sync_edit_text(&text, i, i);
+    }
+
+    /// Arrow and delete keys from a hardware keyboard.
+    fn edit_key(&mut self, key: &str, shift: bool) -> bool {
+        let input = self.input;
+        let mut text = self.field_text(input);
+        let floor = |t: &str, mut i: usize| {
+            i = i.min(t.len());
+            while !t.is_char_boundary(i) {
+                i -= 1;
+            }
+            i
+        };
+        let (start, end) = (floor(&text, self.edit_sel.0), floor(&text, self.edit_sel.1));
+        let (lo, hi) = (start.min(end), start.max(end));
+        let prev = |i: usize| text[..i].chars().next_back().map_or(0, |c| i - c.len_utf8());
+        let next = |i: usize| text[i..].chars().next().map_or(text.len(), |c| i + c.len_utf8());
+        let (s, e) = match key {
+            "left" if !shift && lo != hi => (lo, lo),
+            "right" if !shift && lo != hi => (hi, hi),
+            "left" => (if shift { start } else { prev(end) }, prev(end)),
+            "right" => (if shift { start } else { next(end) }, next(end)),
+            "home" | "up" => (if shift { start } else { 0 }, 0),
+            "end" | "down" => (if shift { start } else { text.len() }, text.len()),
+            "backspace" | "delete" => {
+                let range = if lo != hi {
+                    lo..hi
+                } else if key == "backspace" {
+                    prev(lo)..lo
+                } else {
+                    lo..next(lo)
+                };
+                let at = range.start;
+                let before = text.clone();
+                text.replace_range(range, "");
+                self.set_field_text(input, text.clone());
+                self.field_changed(input, &before);
+                (at, at)
+            }
+            _ => return false,
+        };
+        self.edit_sel = (s, e);
+        self.caret_epoch = Instant::now();
+        gpui_mobile::sync_edit_text(&text, s, e);
+        self.edit_synced = text;
+        true
+    }
+
+    /// The text of a field.
+    fn field_text(&self, input: Input) -> String {
+        match input {
+            Input::Search => self.query.clone(),
+            Input::Bundle => self.bundle_input.clone().unwrap_or_default(),
+            Input::Catalog => self.catalog_input.clone().unwrap_or_default(),
+            Input::Token => self.token_input.clone().unwrap_or_default(),
+            Input::SettingsSearch => self.settings_query.clone(),
+            Input::ReleaseRepo | Input::ReleaseFilter | Input::ReleaseDraft => self.release_text(input).clone(),
+        }
+    }
+
+    fn set_field_text(&mut self, input: Input, text: String) {
+        match input {
+            Input::Search => self.query = text,
+            Input::Bundle => self.bundle_input = Some(text),
+            Input::Catalog => self.catalog_input = Some(text),
+            Input::Token => self.token_input = Some(text),
+            Input::SettingsSearch => self.settings_query = text,
+            Input::ReleaseRepo | Input::ReleaseFilter | Input::ReleaseDraft => *self.release_field_mut(input) = text,
+        }
+    }
+
+    /// A field's text, with the caret (or selection) while typing in it.
+    fn edit_view(&self, input: Input, text: &str) -> Div {
+        let typing = self.typing && self.input == input;
+        let bounds = self.edit_bounds.clone();
+        let probe = canvas(
+            move |b, _, _| {
+                bounds.borrow_mut().insert(input, b);
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let span = |t: &str| div().flex_none().whitespace_nowrap().text_base().text_color(rgb(TEXT)).child(t.to_string());
+        let row = div().relative().flex().flex_row().items_center().min_w(px(0.0)).child(probe);
+        if !typing {
+            return row.child(span(text));
+        }
+        let floor = |mut i: usize| {
+            i = i.min(text.len());
+            while !text.is_char_boundary(i) {
+                i -= 1;
+            }
+            i
+        };
+        let (s, e) = (floor(self.edit_sel.0), floor(self.edit_sel.1));
+        row.when(s > 0, |d| d.child(span(&text[..s])))
+            .map(|d| if s == e { d.child(self.caret()) } else { d.child(span(&text[s..e]).bg(tint(ACCENT, 0x55))) })
+            .when(e < text.len(), |d| d.child(span(&text[e..])))
     }
 
     /// Blink period half: on this long, then off this long.
@@ -885,7 +1036,10 @@ impl Yamako {
     fn caret(&self) -> gpui::Div {
         let phase = self.caret_epoch.elapsed().as_millis() / Self::CARET_BLINK.as_millis();
         let on = phase % 2 == 0;
-        div().w(px(2.0)).h(px(22.0)).ml(px(1.0)).rounded(px(1.0)).when(on, |d| d.bg(rgb(ACCENT)))
+        // Zero width so it doesn't push the text.
+        div().relative().w(px(0.0)).h(px(22.0)).child(
+            div().absolute().top_0().left(px(-1.0)).w(px(2.0)).h_full().when(on, |d| d.bg(rgb(ACCENT))),
+        )
     }
 
     /// While typing, redraw when the caret next turns on or off.
@@ -906,87 +1060,73 @@ impl Yamako {
     fn stop_typing(&mut self) {
         if self.typing {
             self.typing = false;
-            gpui_mobile::set_text_input_callback(None);
+            gpui_mobile::set_text_edit_callback(None);
             gpui_mobile::hide_keyboard();
         }
     }
 
-    /// Apply keyboard input collected since the last frame.
+    /// Apply keyboard edits collected since the last frame.
     fn apply_typed(&mut self) {
-        let typed: Vec<String> = TYPED.lock().map(|mut v| v.drain(..).collect()).unwrap_or_default();
-        if typed.is_empty() || !self.typing {
+        let edits: Vec<gpui_mobile::TextEdit> = TYPED.lock().map(|mut v| v.drain(..).collect()).unwrap_or_default();
+        if !self.typing {
             return;
         }
-        // Solid while typing; blinking starts again after a pause.
-        self.caret_epoch = Instant::now();
-        if matches!(self.input, Input::ReleaseRepo | Input::ReleaseFilter | Input::ReleaseDraft) {
-            self.apply_release_text(typed);
-            return;
-        }
-        if self.input == Input::SettingsSearch {
-            self.apply_settings_query(typed);
-            return;
-        }
-        if self.input == Input::Token {
-            let Some(text) = self.token_input.as_mut() else { return };
-            for t in typed {
-                match t.as_str() {
-                    "\x08" | "\x7f" => {
-                        text.pop();
+        let input = self.input;
+        for edit in edits {
+            match edit {
+                gpui_mobile::TextEdit::Changed { text, start, end } => {
+                    // Solid while typing; blinking starts again after a pause.
+                    self.caret_epoch = Instant::now();
+                    self.edit_sel = (start, end);
+                    self.edit_synced = text.clone();
+                    let clean = text.replace(['\n', '\r'], "");
+                    let before = self.field_text(input);
+                    if clean != before {
+                        self.set_field_text(input, clean);
+                        self.field_changed(input, &before);
                     }
-                    "\n" | "\r" => {
-                        self.submit_token();
-                        return;
-                    }
-                    s if s.starts_with('\x1b') => {}
-                    s => text.push_str(s.trim()),
                 }
-            }
-            return;
-        }
-        if matches!(self.input, Input::Bundle | Input::Catalog) {
-            let catalog = self.input == Input::Catalog;
-            let field = if catalog { self.catalog_input.as_mut() } else { self.bundle_input.as_mut() };
-            let Some(text) = field else { return };
-            for t in typed {
-                match t.as_str() {
-                    "\x08" | "\x7f" => {
-                        text.pop();
-                    }
-                    "\n" | "\r" => {
-                        if catalog {
-                            self.submit_catalog();
-                        } else {
-                            self.submit_bundle();
-                        }
-                        return;
-                    }
-                    s if s.starts_with('\x1b') => {}
-                    s => text.push_str(&s.replace(['\n', '\r'], "")),
-                }
-            }
-            return;
-        }
-        let before = self.query.clone();
-        for t in typed {
-            match t.as_str() {
-                "\x08" | "\x7f" => {
-                    self.query.pop();
-                }
-                "\n" | "\r" => {
-                    self.submit_search();
+                gpui_mobile::TextEdit::Submit => {
+                    self.submit_field(input);
                     return;
                 }
-                s if s.starts_with('\x1b') => {}
-                s => self.query.push_str(&s.replace(['\n', '\r'], "")),
             }
         }
-        if self.query != before {
-            self.last_edit = Some(Instant::now());
-            if self.query.trim().is_empty() {
-                self.results = None;
-                self.searched_for.clear();
+        // Send text the app changed to the editor.
+        let text = self.field_text(input);
+        if self.typing && text != self.edit_synced {
+            self.edit_sel = (text.len(), text.len());
+            gpui_mobile::sync_edit_text(&text, text.len(), text.len());
+            self.edit_synced = text;
+        }
+    }
+
+    fn field_changed(&mut self, input: Input, before: &str) {
+        match input {
+            Input::Search => {
+                if self.query != before {
+                    self.last_edit = Some(Instant::now());
+                    if self.query.trim().is_empty() {
+                        self.results = None;
+                        self.searched_for.clear();
+                    }
+                }
             }
+            Input::ReleaseRepo | Input::ReleaseFilter | Input::ReleaseDraft => self.release_text_changed(),
+            _ => {}
+        }
+    }
+
+    /// Enter or the keyboard's action key in a field.
+    fn submit_field(&mut self, input: Input) {
+        match input {
+            Input::Search => self.submit_search(),
+            Input::Bundle => self.submit_bundle(),
+            Input::Catalog => self.submit_catalog(),
+            Input::Token => self.submit_token(),
+            Input::SettingsSearch => self.stop_typing(),
+            Input::ReleaseDraft => self.save_release_draft(),
+            Input::ReleaseRepo | Input::ReleaseFilter => self.submit_release(),
         }
     }
 
@@ -2161,8 +2301,7 @@ impl Yamako {
                 .flex_row()
                 .items_center()
                 .overflow_hidden()
-                .child(div().text_base().text_color(rgb(TEXT)).child(self.query.clone()))
-                .when(self.typing, |d| d.child(self.caret()))
+                .child(self.edit_view(Input::Search, &self.query))
                 .into_any_element()
         };
         let field = div()
@@ -2189,8 +2328,8 @@ impl Yamako {
                     cx.notify();
                 })))
             })
-            .child(ink(999.0)).on_click(cx.listener(|this, _, _, cx| {
-                this.start_typing(Input::Search);
+            .child(ink(999.0)).on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                this.tap_field(Input::Search, ev.position(), window);
                 cx.notify();
             }));
 
@@ -4793,8 +4932,7 @@ impl Yamako {
                 .flex_row()
                 .items_center()
                 .overflow_hidden()
-                .child(div().text_base().text_color(rgb(TEXT)).child(text.clone()))
-                .when(typing, |d| d.child(self.caret()))
+                .child(self.edit_view(Input::Catalog, text))
                 .into_any_element()
         };
         list.child(
@@ -4817,8 +4955,8 @@ impl Yamako {
                         .when(typing, |d| d.border_2().border_color(rgb(ACCENT)))
                         .child(icon("apps", 20.0, SUBTEXT))
                         .child(field_text)
-                        .child(ink(16.0)).on_click(cx.listener(|this, _, _, cx| {
-                            this.start_typing(Input::Catalog);
+                        .child(ink(16.0)).on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                            this.tap_field(Input::Catalog, ev.position(), window);
                             cx.notify();
                         })),
                 )
@@ -4889,8 +5027,7 @@ impl Yamako {
                 .flex_row()
                 .items_center()
                 .overflow_hidden()
-                .child(div().text_base().text_color(rgb(TEXT)).child(text.clone()))
-                .when(typing, |d| d.child(self.caret()))
+                .child(self.edit_view(Input::Bundle, text))
                 .into_any_element()
         };
         div()
@@ -4915,8 +5052,8 @@ impl Yamako {
                     .when(typing, |d| d.border_2().border_color(rgb(ACCENT)))
                     .child(icon("puzzle", 20.0, SUBTEXT))
                     .child(field_text)
-                    .child(ink(16.0)).on_click(cx.listener(|this, _, _, cx| {
-                        this.start_typing(Input::Bundle);
+                    .child(ink(16.0)).on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                        this.tap_field(Input::Bundle, ev.position(), window);
                         cx.notify();
                     })),
             )
@@ -5488,6 +5625,11 @@ impl Render for Yamako {
         let mut root = div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if this.typing && this.edit_key(&ev.keystroke.key, ev.keystroke.modifiers.shift) {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
                 if ev.keystroke.key == "escape" && this.can_go_back() {
                     this.go_back();
                     cx.stop_propagation();

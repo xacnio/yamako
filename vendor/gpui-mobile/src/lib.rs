@@ -165,6 +165,85 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 type TextInputCallbackFn = Box<dyn FnMut(&str)>;
 
+/// A change to a field edited with [`edit_text`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextEdit {
+    /// Whole text and selection (bytes).
+    Changed { text: String, start: usize, end: usize },
+    /// Enter or the keyboard's action key.
+    Submit,
+}
+
+type TextEditCallbackFn = Box<dyn FnMut(TextEdit)>;
+
+thread_local! {
+    static TEXT_EDIT_CALLBACK: RefCell<Option<TextEditCallbackFn>> = RefCell::new(None);
+}
+
+/// Sets the callback for [`TextEdit`]s; `None` clears it.
+pub fn set_text_edit_callback(callback: Option<TextEditCallbackFn>) {
+    TEXT_EDIT_CALLBACK.with(|cb| *cb.borrow_mut() = callback);
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn dispatch_text_edit(edit: TextEdit) {
+    TEXT_EDIT_CALLBACK.with(|cb| {
+        if let Some(callback) = cb.borrow_mut().as_mut() {
+            callback(edit);
+        }
+    });
+    mark_text_input_dirty();
+}
+
+/// UTF-16 offset of byte offset `i` in `text` (rounded down to a character).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn utf16_offset(text: &str, mut i: usize) -> usize {
+    i = i.min(text.len());
+    while !text.is_char_boundary(i) {
+        i -= 1;
+    }
+    text[..i].encode_utf16().count()
+}
+
+/// Byte offset of UTF-16 offset `u` in `text`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn byte_offset(text: &str, u: usize) -> usize {
+    let mut units = 0;
+    for (i, ch) in text.char_indices() {
+        if units >= u {
+            return i;
+        }
+        units += ch.len_utf16();
+    }
+    text.len()
+}
+
+/// Opens the keyboard on a field whose text the platform editor holds, so the
+/// cursor works like in a native field. Android only.
+pub fn edit_text(keyboard_type: KeyboardType, text: &str, start: usize, end: usize) {
+    #[cfg(target_os = "android")]
+    {
+        android::jni::edit_text_android(keyboard_type, text, utf16_offset(text, start), utf16_offset(text, end));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (text, start, end);
+        show_keyboard_with_type(keyboard_type);
+    }
+}
+
+/// Updates the text and selection of the field opened with [`edit_text`].
+pub fn sync_edit_text(text: &str, start: usize, end: usize) {
+    #[cfg(target_os = "android")]
+    {
+        android::jni::sync_edit_android(text, utf16_offset(text, start), utf16_offset(text, end));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (text, start, end);
+    }
+}
+
 /// Global flag indicating that text input was received and a re-render is needed.
 ///
 /// GPUI only redraws when its invalidator is dirty. Since `dispatch_text_input`
