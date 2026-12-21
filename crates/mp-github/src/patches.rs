@@ -67,7 +67,7 @@ pub struct PatchOption {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "RawPatch")]
 pub struct PatchMeta {
     pub name: String,
     #[serde(default)]
@@ -81,6 +81,102 @@ pub struct PatchMeta {
     pub compatible_packages: Option<Vec<CompatiblePackage>>,
     #[serde(default)]
     pub options: Vec<PatchOption>,
+}
+
+/// A patch entry as bundles write it, ReVanced-style lists included.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawPatch {
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default, alias = "use")]
+    default: bool,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    compatible_packages: Option<serde_json::Value>,
+    #[serde(default)]
+    compatibility: Option<serde_json::Value>,
+    #[serde(default)]
+    options: Vec<PatchOption>,
+}
+
+impl From<RawPatch> for PatchMeta {
+    fn from(r: RawPatch) -> Self {
+        let compat = match (&r.compatibility, &r.compatible_packages) {
+            (Some(v @ serde_json::Value::Array(_)), _) => Some(v),
+            (_, Some(v)) if !v.is_null() => Some(v),
+            _ => None,
+        };
+        PatchMeta {
+            name: r.name,
+            description: r.description,
+            default: r.default,
+            category: r.category,
+            compatible_packages: compat.map(compat_list),
+            options: r.options,
+        }
+    }
+}
+
+fn compat_list(v: &serde_json::Value) -> Vec<CompatiblePackage> {
+    use serde_json::Value;
+    let str_of = |v: &Value| v.as_str().map(str::to_string);
+    match v {
+        Value::Array(items) => items
+            .iter()
+            .filter_map(|c| {
+                Some(CompatiblePackage {
+                    package_name: str_of(&c["packageName"])?,
+                    name: str_of(&c["name"]),
+                    apk_file_type: str_of(&c["apkFileType"]),
+                    app_icon_color: match &c["appIconColor"] {
+                        Value::Number(n) => n.as_u64().map(|n| format!("#{:06X}", n & 0xFF_FFFF)),
+                        other => str_of(other),
+                    },
+                    signatures: c["signatures"].as_array().map(|a| a.iter().filter_map(str_of).collect()),
+                    targets: c["targets"].as_array().map(|ts| {
+                        ts.iter()
+                            .map(|t| Target {
+                                version: str_of(&t["version"]),
+                                version_codes: match &t["versionCodes"] {
+                                    Value::Array(a) => Some(a.iter().filter_map(Value::as_u64).collect()),
+                                    Value::Object(m) => {
+                                        let mut codes: Vec<u64> = m.values().filter_map(Value::as_u64).collect();
+                                        codes.sort_unstable();
+                                        codes.dedup();
+                                        Some(codes)
+                                    }
+                                    _ => None,
+                                },
+                                is_experimental: t["isExperimental"].as_bool().or(t["experimental"].as_bool()).unwrap_or(false),
+                                min_sdk: t["minSdk"].as_u64().map(|n| n as u32),
+                            })
+                            .collect()
+                    }),
+                })
+            })
+            .collect(),
+        // ReVanced: {package: [versions] | null}.
+        Value::Object(map) => map
+            .iter()
+            .map(|(pkg, versions)| CompatiblePackage {
+                package_name: pkg.clone(),
+                name: None,
+                apk_file_type: None,
+                app_icon_color: None,
+                signatures: None,
+                targets: versions.as_array().map(|vs| {
+                    vs.iter()
+                        .filter_map(str_of)
+                        .map(|v| Target { version: Some(v), version_codes: None, is_experimental: false, min_sdk: None })
+                        .collect()
+                }),
+            })
+            .collect(),
+        _ => vec![],
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -227,6 +323,30 @@ impl PatchMeta {
 #[cfg(test)]
 mod version_tests {
     use super::*;
+
+    #[test]
+    fn reads_revanced_style_lists() {
+        let l: PatchList = serde_json::from_str(
+            r##"{"version":"1","patches":[
+                {"name":"A","use":true,"compatiblePackages":{"t":["1.0"]},
+                 "compatibility":[{"packageName":"t","name":"T","appIconColor":16657493,
+                   "targets":[{"version":"1.0","experimental":true,"versionCodes":{"ARM64_V8A":5,"X86":5}}]}]},
+                {"name":"B","compatiblePackages":{"u":null}},
+                {"name":"C","compatiblePackages":null}]}"##,
+        )
+        .unwrap();
+        let a = &l.patches[0];
+        assert!(a.default);
+        let c = &a.compatible_packages.as_ref().unwrap()[0];
+        assert_eq!((c.name.as_deref(), c.app_icon_color.as_deref()), (Some("T"), Some("#FE2C55")));
+        let t = &c.targets.as_ref().unwrap()[0];
+        assert_eq!((t.version_codes.clone(), t.is_experimental), (Some(vec![5]), true));
+        assert_eq!(l.patches[1].compatible_packages.as_ref().unwrap()[0].package_name, "u");
+        assert!(l.patches[2].compatible_packages.is_none());
+        // What we save reads back the same.
+        let again: PatchList = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
+        assert_eq!(again, l);
+    }
 
     fn x() -> PatchList {
         let t = |v: &[&str]| -> String {
