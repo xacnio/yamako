@@ -6,7 +6,7 @@ default-members = ["crates/mp-core", "crates/mp-github", "crates/mp-play", "crat
 exclude = ["vendor/gpui-mobile"]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
